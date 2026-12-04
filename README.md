@@ -1,77 +1,55 @@
-# qVault - Quantum-Resistant Cryptographic Vault Layer
+# qVault
 
-## 🧠 Project Abstract
+Post quantum fallback vault architecture for EVM wallets, built by [BitFashioned](https://bitfashioned.com).
 
-**qVault** is a modular cryptographic vault designed to future-proof decentralized assets against quantum threats. Our protocol introduces a **dual-key system** combining traditional ECDSA with **hash-based, quantum-resistant signatures** (WOTS+), ensuring long-term secure asset custody.
+qVault pairs standard ECDSA wallets with hash based Winternitz One Time Signatures (W-OTS+) derived from our Sleeve research. Everyday transactions under a configured rate limit keep normal EVM UX, while high value withdrawals and owner recovery require a quantum safe W-OTS+ signature.
 
-Our mission is to solve one of Web3's most pressing but invisible risks: **the quantum vulnerability of existing wallets and signature schemes**. By introducing a post-quantum fallback mechanism, we provide protocols, DAOs, and asset custodians an opt-in pathway to mitigate the long-term risks of quantum computing without sacrificing near-term usability or composability.
+> **Repository status:** This repository documents the architecture and engineering work behind qVault. The web demo is currently offline and the implementation repositories (`sleeve-evm` and `qvault-network`) are private. If you are evaluating quantum fallback custody or EVM precompile designs, [book a technical walkthrough](https://bitfashioned.com/pqc-readiness).
 
-### Problem Space
-- ECDSA is non-quantum secure (a quantum computer can break the Discrete Log Problem).
-- Existing wallets and vaults cannot easily upgrade to quantum-safe mechanisms.
-- DeFi protocols and treasuries risk **total compromise** when quantum computers become practical.
+## How it works
 
-### Target Users
-- Multi-chain DeFi protocols with long-term asset exposure.
-- DAO treasuries and on-chain asset managers.
-- Institutional custodians needing gradual quantum upgrades.
-- Security-focused infrastructure and custody providers.
+Standard EVM wallets rely entirely on secp256k1 ECDSA keys. Once a wallet signs a transaction, its public key is visible onchain. qVault adds a hash based fallback layer without forcing users off existing EVM tooling:
 
-### Team Background
-Our team consists of experts with backgrounds in:
-- Advanced cryptographic research including hash-based signature schemes and post-quantum cryptography.
-- Smart contract development across EVM chains and modular design.
-- Applied security R&D and secure systems engineering for decentralized environments.
+```text
+Normal spend (<= period limit)
+  ECDSA owner ──> SleeveVault.withdraw() ──> Transfer
 
----
+Over limit spend or ECDSA key compromise
+  W-OTS+ signature + next pubkey/seed
+        │
+        ▼
+  Registry / SleeveVault
+        │
+        ├──> OptimizedWOTSVerifier.sol (standard EVM)
+        │        or
+        └──> Native Go W-OTS+ Precompile (Subnet-EVM)
+        │
+        ▼
+  Verify W-OTS+ sig, increment nonce, rotate to next W-OTS+ key,
+  execute WithdrawOverLimit or UpdateOwner
+```
 
-## 🚀 Project Description & Goals
+## Components built
 
-qVault Vault introduces:
-- **Dual-Key Ownership:** Users can bring their existing wallets and create a new WOTS+ key (quantum-safe fallback).
-- **Quantum Fallback Layer:** Configurable privileged operations require WOTS+ signatures which remain safe in a post-quantum world.
-- **Efficiency and Security:** Hash computations in EVM are cost effective. Security proofs for hash-based signatures are well bounded.
+### 1. Vault and registry contracts (`sleeve-evm`)
+- **`SleeveVault.sol`**: Holds vault funds with a configurable withdrawal cap (`limit`) and rolling reset window (`limitPeriod`). Withdrawals within the limit use the standard EVM `owner` address. Anything above the cap (`WithdrawOverLimit`) or any ownership change (`UpdateOwner`) requires a valid W-OTS+ signature plus rotation to the next W-OTS+ public key and seed (`nextPubKey`, `nextPubSeed`, `nonce`).
+- **`Registry.sol`**: Deploys vaults and indexes each vault by both its active EVM owner and its static initial W-OTS+ public key (`nonce 0`). Even if the classical ECDSA owner key is compromised, `updateVaultOwner` allows recovery to a new EVM owner using a verified W-OTS+ signature.
+- **`OptimizedWOTSVerifier.sol`**: Pure Solidity W-OTS+ verifier for standard EVM networks, validated against Go and TypeScript reference baselines (`go-baseline`, `ts-baseline`) and Hardhat gas benchmarks (`test/benchmarks/WOTSVerifier.ts`).
 
-### Expected Use Cases
-- Vault systems securing long-term assets with quantum-safe fallback.
-- Cross-chain custody infrastructure where security outlives current cryptographic assumptions.
-- DAO and treasury operations requiring robust post-quantum readiness.
+### 2. Native EVM precompile (`qvault-network`)
+- **Custom Subnet-EVM Go precompile (`wots.go`, `IWOTSVerifier.sol`)**: Moves W-OTS+ verification out of EVM bytecode into a native Go precompile for Avalanche Subnet-EVM networks, keeping verification fast and predictable at the VM layer while preserving the same Solidity vault and registry interface.
+- **Testnet tooling (`qvault-faucet`)**: Go faucet and deployment scripts built for end to end testing of the vault and precompile flow.
 
-### Benefits
-- Strengthens long-term security for EVM-based ecosystems.
-- Adaptable to other smart contract platforms supporting signature validation (EIP-1271).
-- Advances the broader conversation around quantum safety in decentralized finance.
+## Research foundation
 
----
+qVault implements the wallet fallback constructions published by our team on IACR ePrint:
 
-## 🗺 Roadmap
+- [W-OTS(+) up my Sleeve! Secure Fallback for Wallets](https://eprint.iacr.org/2021/872) (IACR ePrint 2021/872)
+- [Tweakable Sleeve: A Novel Sleeve Construction](https://eprint.iacr.org/2022/888) (IACR ePrint 2022/888)
 
-| Month | Milestone                                                        |
-|-------|------------------------------------------------------------------|
-| 1     | Protocol specification, cryptographic design, threat modeling    |
-| 2-3   | WOTS+ Solidity library and Go reference implementation           |
-| 4-5   | Vault smart contract prototypes, fallback logic implementation   |
-| 6     | Formal review, benchmarking, and open-source release             |
+## Walkthrough and PQC consulting
 
----
+Looking to evaluate post quantum wallet fallback architectures, custody key exposure, or 2027 PQC readiness across your protocol or organization?
 
-## 🧑‍💻 Team Skills
-Our team brings a strong interdisciplinary background including:
-- Extensive research in cryptography and post-quantum signature schemes
-- Advanced smart contract engineering in Solidity for EVM environments
-- Protocol design, formal verification, and applied security audits
-- Systems programming (Rust, Go) supporting modular cryptographic development
-
----
-
-## 🌐 Links
-- GitHub (coming soon)
-- Project Website: [https://qVault-web.vercel.app/](https://qVault.vercel.app/)
-- Email: qvaults@proton.me
----
-
-## ✅ Closing
-qVault Vault is designed as a specialized cryptographic vault module — **quantum-resilient, adaptable, and secure by design**. By enabling post-quantum protection today, we help future-proof decentralized assets, protocols, and treasuries for the challenges of tomorrow.
-
-**Join us in advancing the future of secure decentralized custody.**
-
+- Service overview: [bitfashioned.com/pqc-readiness](https://bitfashioned.com/pqc-readiness)
+- Email: [info@bitfashioned.com](mailto:info@bitfashioned.com)
